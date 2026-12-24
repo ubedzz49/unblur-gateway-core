@@ -95,13 +95,17 @@ func main() {
 		mux.Handle("/", router)
 	}
 
-	// 120 requests/minute per client (user id once authenticated, else remote IP), refilled
+	// 120 requests/minute per client (verified user id once authenticated, else client IP), refilled
 	// continuously rather than in a fixed window -- generous enough for normal app usage, tight
 	// enough to blunt a runaway retry loop or scripted abuse
 	limiter := NewRateLimiter(120, 2)
 
-	authenticated := withJWTAuth(mux, jwtSecret, loadPublicRoutePrefixes())
-	handler := withCorrelationID(withRequestLogging(withCORS(withRateLimit(authenticated, limiter), loadAllowedOrigins())))
+	// TRUST_PROXY_HEADERS=true only when a reverse proxy in front of the gateway sets
+	// X-Forwarded-For; otherwise any client could pick its own rate-limit key
+	trustProxy := os.Getenv("TRUST_PROXY_HEADERS") == "true"
+	limited := withRateLimit(mux, limiter, trustProxy)
+	authenticated := withJWTAuth(limited, jwtSecret, loadPublicRoutePrefixes())
+	handler := withCorrelationID(withRequestLogging(withCORS(authenticated, loadAllowedOrigins())))
 
 	slog.Info("gateway-core starting", "port", port)
 	if err := http.ListenAndServe(":"+port, handler); err != nil {
