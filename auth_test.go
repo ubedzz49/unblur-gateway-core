@@ -422,3 +422,17 @@ func TestWithJWTAuthKeepsRealAdminRole(t *testing.T) {
 		t.Errorf("expected role admin and username alice from the token, got %q / %q", got.Get("X-User-Role"), got.Get("X-User-Username"))
 	}
 }
+
+func TestPublicPrefixDoesNotCoverLookalikePath(t *testing.T) {
+	handler := withJWTAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}), "test-secret", []string{"/auth"})
+
+	req := httptest.NewRequest(http.MethodGet, "/authx", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for /authx without a token, got %d", rec.Code)
+	}
+}

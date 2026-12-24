@@ -99,7 +99,7 @@ func stripIdentityHeaders(h http.Header) {
 
 func isPublicPath(path string, publicPrefixes []string) bool {
 	for _, prefix := range publicPrefixes {
-		if prefix != "" && strings.HasPrefix(path, prefix) {
+		if prefix != "" && matchesPrefix(path, prefix) {
 			return true
 		}
 	}
@@ -110,4 +110,13 @@ func writeAuthError(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(map[string]string{"error": message})
+}
+
+// matchesPrefix reports whether path is prefix itself or sits under it, so "/auth" covers
+// "/auth" and "/auth/otp" but not "/authx". A prefix ending in "/" already marks a boundary.
+func matchesPrefix(path, prefix string) bool {
+	if !strings.HasPrefix(path, prefix) {
+		return false
+	}
+	return len(path) == len(prefix) || strings.HasSuffix(prefix, "/") || path[len(prefix)] == '/'
 }
