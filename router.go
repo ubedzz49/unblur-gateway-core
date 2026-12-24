@@ -7,7 +7,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"sort"
-	"strings"
 	"sync"
 )
 
@@ -95,7 +94,7 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rt.mu.RUnlock()
 
 	for _, rte := range routes {
-		if !strings.HasPrefix(r.URL.Path, rte.prefix) {
+		if !matchesPrefix(r.URL.Path, rte.prefix) {
 			continue
 		}
 
