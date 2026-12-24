@@ -344,3 +344,81 @@ func TestWithJWTAuthRejectsMissingTokenOnAdminPath(t *testing.T) {
 		t.Fatalf("expected 401 (missing token checked before the admin-role check), got %d", rec.Code)
 	}
 }
+
+// captureHeaders returns a handler that records the identity headers it was called with.
+func captureHeaders(got *http.Header) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*got = r.Header.Clone()
+		w.WriteHeader(http.StatusOK)
+	})
+}
+
+func TestWithJWTAuthDropsSpoofedRoleForOrdinaryUser(t *testing.T) {
+	var got http.Header
+	handler := withJWTAuth(captureHeaders(&got), testSecret, []string{"/auth"})
+
+	req := httptest.NewRequest(http.MethodGet, "/bookings/123", nil)
+	req.Header.Set("Authorization", "Bearer "+signTestToken(t, testSecret, "user-1", time.Now().Add(time.Hour)))
+	req.Header.Set("X-User-Role", "admin")
+	req.Header.Set("X-User-Username", "superadmin")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if got.Get("X-User-Id") != "user-1" {
+		t.Errorf("expected X-User-Id user-1, got %q", got.Get("X-User-Id"))
+	}
+	if v := got.Values("X-User-Role"); len(v) != 0 {
+		t.Errorf("client-supplied X-User-Role leaked through: %v", v)
+	}
+	if v := got.Values("X-User-Username"); len(v) != 0 {
+		t.Errorf("client-supplied X-User-Username leaked through: %v", v)
+	}
+}
+
+func TestWithJWTAuthDropsSpoofedIdentityOnPublicPath(t *testing.T) {
+	var got http.Header
+	handler := withJWTAuth(captureHeaders(&got), testSecret, []string{"/auth"})
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/otp/verify", nil)
+	req.Header.Set("X-User-Id", "someone-else")
+	req.Header.Set("X-User-Role", "superadmin")
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	for _, name := range []string{"X-User-Id", "X-User-Role", "X-User-Username"} {
+		if v := got.Values(name); len(v) != 0 {
+			t.Errorf("client-supplied %s leaked through on a public path: %v", name, v)
+		}
+	}
+}
+
+func TestWithJWTAuthReplacesSpoofedUserIDWithTokenSubject(t *testing.T) {
+	var got http.Header
+	handler := withJWTAuth(captureHeaders(&got), testSecret, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/users/me", nil)
+	req.Header.Set("Authorization", "Bearer "+signTestToken(t, testSecret, "real-user", time.Now().Add(time.Hour)))
+	req.Header.Add("X-User-Id", "victim-1")
+	req.Header.Add("X-User-Id", "victim-2")
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	if v := got.Values("X-User-Id"); len(v) != 1 || v[0] != "real-user" {
+		t.Errorf("expected exactly [real-user], got %v", v)
+	}
+}
+
+func TestWithJWTAuthKeepsRealAdminRole(t *testing.T) {
+	var got http.Header
+	handler := withJWTAuth(captureHeaders(&got), testSecret, nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/admin/users", nil)
+	req.Header.Set("Authorization", "Bearer "+signTestTokenWithRoleAndUsername(t, testSecret, "admin-1", "admin", "alice", time.Now().Add(time.Hour)))
+	req.Header.Set("X-User-Username", "mallory")
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	if got.Get("X-User-Role") != "admin" || got.Get("X-User-Username") != "alice" {
+		t.Errorf("expected role admin and username alice from the token, got %q / %q", got.Get("X-User-Role"), got.Get("X-User-Username"))
+	}
+}
