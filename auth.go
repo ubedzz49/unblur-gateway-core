@@ -20,6 +20,11 @@ const userIDContextKey contextKey = "userID"
 // a gateway-verified identity instead of re-verifying the JWT themselves.
 func withJWTAuth(next http.Handler, secret string, publicPrefixes []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Backend services trust these headers as gateway-verified identity, so a client must
+		// never be able to supply them. Drop whatever arrived before anything else runs, on
+		// every path including public ones, then set only what the verified token says below.
+		stripIdentityHeaders(r.Header)
+
 		if r.Method == http.MethodOptions || r.URL.Path == "/healthz" || isPublicPath(r.URL.Path, publicPrefixes) {
 			next.ServeHTTP(w, r)
 			return
@@ -81,6 +86,15 @@ func withJWTAuth(next http.Handler, secret string, publicPrefixes []string) http
 		ctx := context.WithValue(r.Context(), userIDContextKey, sub)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// identityHeaders are set only by this middleware, from a verified JWT.
+var identityHeaders = []string{"X-User-Id", "X-User-Role", "X-User-Username"}
+
+func stripIdentityHeaders(h http.Header) {
+	for _, name := range identityHeaders {
+		h.Del(name)
+	}
 }
 
 func isPublicPath(path string, publicPrefixes []string) bool {
