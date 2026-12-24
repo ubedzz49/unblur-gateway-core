@@ -67,3 +67,37 @@ func TestParseRouteConfigsRejectsInvalidJson(t *testing.T) {
 		t.Fatal("expected an error for invalid json, got nil")
 	}
 }
+
+func TestRouterDoesNotMatchPathThatOnlySharesPrefixText(t *testing.T) {
+	router, err := NewRouter([]RouteConfig{{Prefix: "/users", Upstream: "http://example.invalid"}})
+	if err != nil {
+		t.Fatalf("failed to build router: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/usersx/me", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for /usersx/me, got %d", rec.Code)
+	}
+}
+
+func TestMatchesPrefix(t *testing.T) {
+	cases := []struct {
+		path, prefix string
+		want         bool
+	}{
+		{"/auth", "/auth", true},
+		{"/auth/otp/send", "/auth", true},
+		{"/authx", "/auth", false},
+		{"/auth-admin/x", "/auth", false},
+		{"/admin/users", "/admin/", true},
+		{"/doubts", "/auth", false},
+	}
+	for _, tc := range cases {
+		if got := matchesPrefix(tc.path, tc.prefix); got != tc.want {
+			t.Errorf("matchesPrefix(%q, %q) = %v, want %v", tc.path, tc.prefix, got, tc.want)
+		}
+	}
+}
